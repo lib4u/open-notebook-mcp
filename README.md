@@ -1,6 +1,7 @@
 # Open Notebook MCP Server
 
-An [MCP](https://modelcontextprotocol.io/) (Model Context Protocol) server that connects AI assistants to your [Open Notebook](https://github.com/open-notebook/open-notebook) instance. Manage notebooks, sources, notes, search content, chat, and configure AI models — all through natural language.
+An [MCP](https://modelcontextprotocol.io/) (Model Context Protocol) server that connects AI assistants to your [Open Notebook](https://github.com/lfnovo/open-notebook) instance. Manage notebooks, sources, notes, search content, chat, and configure AI models — all through natural language.
+Writen in Go
 
 ## Features
 
@@ -76,7 +77,7 @@ The server exposes **25 tools** organized into the following categories:
 ### Prerequisites
 
 - [Go](https://go.dev/dl/) 1.23 or later
-- A running [Open Notebook](https://github.com/open-notebook/open-notebook) instance
+- A running [Open Notebook](https://github.com/lfnovo/open-notebook) instance
 
 ### Build from source
 
