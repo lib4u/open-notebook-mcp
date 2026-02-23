@@ -58,30 +58,4 @@ func wrapListResult(key string, data any, count int) *mcp.CallToolResult {
 	})
 }
 
-// listLen returns the length of data if it's a []any (from JSON unmarshal).
-func listLen(data any) int {
-	switch v := data.(type) {
-	case []any:
-		return len(v)
-	case map[string]any:
-		if items, ok := v["items"]; ok {
-			if arr, ok := items.([]any); ok {
-				return len(arr)
-			}
-		}
-	}
-	return 0
-}
 
-// truncateList limits a JSON-unmarshalled list to n items.
-func truncateList(data any, n int) any {
-	if m, ok := data.(map[string]any); ok {
-		if items, ok := m["items"].([]any); ok {
-			if len(items) > n {
-				m["items"] = items[:n]
-			}
-			return m
-		}
-	}
-	return data
-}

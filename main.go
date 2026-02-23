@@ -78,7 +78,7 @@ func registerTools(s *server.MCPServer, api *APIClient) {
 	s.AddTool(toolDef("get_notebook",
 		"Get a specific notebook by ID.",
 		mcp.WithString("notebook_id", mcp.Required(), mcp.Description("Notebook ID")),
-	), simpleGet(api, "/api/notebooks/%s", "notebook_id", "notebook"))
+	), simpleGet[NotebookResponse](api, "/api/notebooks/%s", "notebook_id", "notebook"))
 
 	s.AddTool(toolDef("create_notebook",
 		"Create a new notebook.",
@@ -105,7 +105,7 @@ func registerTools(s *server.MCPServer, api *APIClient) {
 		mcp.WithString("notebook_id", mcp.Description("Filter by notebook ID")),
 		mcp.WithNumber("limit", mcp.Description("Maximum results (1-100)")),
 		mcp.WithNumber("offset", mcp.Description("Pagination offset")),
-	), paramList(api, "/api/sources", "sources", func(req mcp.CallToolRequest) map[string]string {
+	), paramList[SourceListItem](api, "/api/sources", "sources", func(req mcp.CallToolRequest) map[string]string {
 		p := map[string]string{
 			"limit":  strconv.Itoa(clamp(req.GetInt("limit", 20), 1, maxLimit)),
 			"offset": strconv.Itoa(req.GetInt("offset", 0)),
@@ -119,7 +119,7 @@ func registerTools(s *server.MCPServer, api *APIClient) {
 	s.AddTool(toolDef("get_source",
 		"Get a specific source by ID.",
 		mcp.WithString("source_id", mcp.Required(), mcp.Description("Source ID")),
-	), simpleGet(api, "/api/sources/%s", "source_id", "source"))
+	), simpleGet[SourceResponse](api, "/api/sources/%s", "source_id", "source"))
 
 	s.AddTool(toolDef("create_source",
 		"Create a new source (link, upload, or text).",
@@ -147,7 +147,7 @@ func registerTools(s *server.MCPServer, api *APIClient) {
 		mcp.WithString("notebook_id", mcp.Description("Filter by notebook ID")),
 		mcp.WithNumber("limit", mcp.Description("Maximum results (1-100)")),
 		mcp.WithNumber("offset", mcp.Description("Pagination offset")),
-	), paramList(api, "/api/notes", "notes", func(req mcp.CallToolRequest) map[string]string {
+	), paramList[NoteResponse](api, "/api/notes", "notes", func(req mcp.CallToolRequest) map[string]string {
 		p := map[string]string{
 			"limit":  strconv.Itoa(clamp(req.GetInt("limit", 20), 1, maxLimit)),
 			"offset": strconv.Itoa(req.GetInt("offset", 0)),
@@ -161,7 +161,7 @@ func registerTools(s *server.MCPServer, api *APIClient) {
 	s.AddTool(toolDef("get_note",
 		"Get a specific note by ID.",
 		mcp.WithString("note_id", mcp.Required(), mcp.Description("Note ID")),
-	), simpleGet(api, "/api/notes/%s", "note_id", "note"))
+	), simpleGet[NoteResponse](api, "/api/notes/%s", "note_id", "note"))
 
 	s.AddTool(toolDef("create_note",
 		"Create a new note.",
@@ -218,7 +218,7 @@ func registerTools(s *server.MCPServer, api *APIClient) {
 	s.AddTool(toolDef("get_model",
 		"Get a specific model by ID.",
 		mcp.WithString("model_id", mcp.Required(), mcp.Description("Model ID")),
-	), simpleGet(api, "/api/models/%s", "model_id", "model"))
+	), simpleGet[ModelResponse](api, "/api/models/%s", "model_id", "model"))
 
 	s.AddTool(toolDef("create_model",
 		"Create a new AI model configuration.",
@@ -235,7 +235,7 @@ func registerTools(s *server.MCPServer, api *APIClient) {
 	s.AddTool(toolDef("get_default_models",
 		"Get default model configurations.",
 	), func(_ context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		data, err := api.Get("/api/models/defaults")
+		data, err := getTyped[DefaultModelsResponse](api, "/api/models/defaults")
 		if err != nil {
 			return errResult(err.Error()), nil
 		}
@@ -258,7 +258,18 @@ func registerTools(s *server.MCPServer, api *APIClient) {
 	s.AddTool(toolDef("get_chat_session",
 		"Get a specific chat session by ID.",
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Session ID")),
-	), simpleGet(api, "/api/chat/sessions/%s", "session_id", "session"))
+	), func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		id := req.GetString("session_id", "")
+		if id == "" {
+			return errResult("session_id is required"), nil
+		}
+		data, err := getTyped[ChatSessionWithMessages](api, fmt.Sprintf("/api/chat/sessions/%s", id))
+		if err != nil {
+			return errResult(err.Error()), nil
+		}
+		data.Messages = cleanMessages(data.Messages)
+		return wrapResult("session", data), nil
+	})
 
 	s.AddTool(toolDef("update_chat_session",
 		"Update a chat session.",
@@ -286,7 +297,7 @@ func registerTools(s *server.MCPServer, api *APIClient) {
 	s.AddTool(toolDef("get_settings",
 		"Get application settings.",
 	), func(_ context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		data, err := api.Get("/api/settings")
+		data, err := getTyped[SettingsResponse](api, "/api/settings")
 		if err != nil {
 			return errResult(err.Error()), nil
 		}
@@ -303,7 +314,7 @@ func registerTools(s *server.MCPServer, api *APIClient) {
 				settings[k] = v
 			}
 		}
-		data, err := api.Put("/api/settings", WithBody(settings))
+		data, err := putTyped[SettingsResponse](api, "/api/settings", WithBody(settings))
 		if err != nil {
 			return errResult(err.Error()), nil
 		}
@@ -337,13 +348,13 @@ func handleSearchCapabilities(_ context.Context, req mcp.CallToolRequest) (*mcp.
 }
 
 // simpleGet creates a handler that GETs /endpoint/{id}.
-func simpleGet(api *APIClient, pathFmt, idKey, resultKey string) server.ToolHandlerFunc {
+func simpleGet[T any](api *APIClient, pathFmt, idKey, resultKey string) server.ToolHandlerFunc {
 	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id := req.GetString(idKey, "")
 		if id == "" {
 			return errResult(idKey + " is required"), nil
 		}
-		data, err := api.Get(fmt.Sprintf(pathFmt, id))
+		data, err := getTyped[T](api, fmt.Sprintf(pathFmt, id))
 		if err != nil {
 			return errResult(err.Error()), nil
 		}
@@ -358,7 +369,7 @@ func simpleDelete(api *APIClient, pathFmt, idKey string) server.ToolHandlerFunc 
 		if id == "" {
 			return errResult(idKey + " is required"), nil
 		}
-		data, err := api.Delete(fmt.Sprintf(pathFmt, id))
+		data, err := deleteTyped[SuccessResponse](api, fmt.Sprintf(pathFmt, id))
 		if err != nil {
 			return errResult(err.Error()), nil
 		}
@@ -384,14 +395,14 @@ func bodyPost(api *APIClient, endpoint, resultKey string, fields ...string) serv
 	}
 }
 
-// paramList creates a handler that GETs with query params and returns a list.
-func paramList(api *APIClient, endpoint, resultKey string, paramsFn func(mcp.CallToolRequest) map[string]string) server.ToolHandlerFunc {
+// paramList creates a handler that GETs with query params and returns a typed list.
+func paramList[T any](api *APIClient, endpoint, resultKey string, paramsFn func(mcp.CallToolRequest) map[string]string) server.ToolHandlerFunc {
 	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		data, err := api.Get(endpoint, WithParams(paramsFn(req)))
+		list, err := getList[T](api, endpoint, WithParams(paramsFn(req)))
 		if err != nil {
 			return errResult(err.Error()), nil
 		}
-		return wrapListResult(resultKey, data, listLen(data)), nil
+		return wrapListResult(resultKey, list, len(list)), nil
 	}
 }
 
@@ -409,12 +420,14 @@ func notebookList(api *APIClient) server.ToolHandlerFunc {
 		if _, ok := req.GetArguments()["archived"]; ok {
 			params["archived"] = strconv.FormatBool(req.GetBool("archived", false))
 		}
-		data, err := api.Get("/api/notebooks", WithParams(params))
+		list, err := getList[NotebookResponse](api, "/api/notebooks", WithParams(params))
 		if err != nil {
 			return errResult(err.Error()), nil
 		}
-		data, _ = truncateList(data, limit).(map[string]any)
-		return wrapListResult("notebooks", data, listLen(data)), nil
+		if len(list) > limit {
+			list = list[:limit]
+		}
+		return wrapListResult("notebooks", list, len(list)), nil
 	}
 }
 
@@ -424,18 +437,21 @@ func notebookUpdate(api *APIClient) server.ToolHandlerFunc {
 		if id == "" {
 			return errResult("notebook_id is required"), nil
 		}
-		body := make(map[string]any)
+		body := NotebookUpdate{}
 		args := req.GetArguments()
 		if _, ok := args["name"]; ok {
-			body["name"] = req.GetString("name", "")
+			s := req.GetString("name", "")
+			body.Name = &s
 		}
 		if _, ok := args["description"]; ok {
-			body["description"] = req.GetString("description", "")
+			s := req.GetString("description", "")
+			body.Description = &s
 		}
 		if _, ok := args["archived"]; ok {
-			body["archived"] = req.GetBool("archived", false)
+			b := req.GetBool("archived", false)
+			body.Archived = &b
 		}
-		data, err := api.Put(fmt.Sprintf("/api/notebooks/%s", id), WithBody(body))
+		data, err := putTyped[NotebookResponse](api, fmt.Sprintf("/api/notebooks/%s", id), WithBody(body))
 		if err != nil {
 			return errResult(err.Error()), nil
 		}
@@ -445,22 +461,25 @@ func notebookUpdate(api *APIClient) server.ToolHandlerFunc {
 
 func sourceCreate(api *APIClient) server.ToolHandlerFunc {
 	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		body := map[string]any{
-			"notebook_id": req.GetString("notebook_id", ""),
-			"type":        req.GetString("type", ""),
-			"embed":       true,
+		nbID := req.GetString("notebook_id", "")
+		body := SourceCreate{
+			NotebookID: &nbID,
+			Type:       req.GetString("type", ""),
+			Embed:      true,
 		}
 		args := req.GetArguments()
 		if _, ok := args["url"]; ok {
-			body["url"] = req.GetString("url", "")
+			s := req.GetString("url", "")
+			body.URL = &s
 		}
 		if _, ok := args["title"]; ok {
-			body["title"] = req.GetString("title", "")
+			s := req.GetString("title", "")
+			body.Title = &s
 		}
 		if _, ok := args["embed"]; ok {
-			body["embed"] = req.GetBool("embed", true)
+			body.Embed = req.GetBool("embed", true)
 		}
-		data, err := api.Post("/api/sources", WithBody(body))
+		data, err := postTyped[SourceResponse](api, "/api/sources/json", WithBody(body))
 		if err != nil {
 			return errResult(err.Error()), nil
 		}
@@ -474,14 +493,15 @@ func sourceUpdate(api *APIClient) server.ToolHandlerFunc {
 		if id == "" {
 			return errResult("source_id is required"), nil
 		}
-		body := make(map[string]any)
+		body := SourceUpdate{}
 		if _, ok := req.GetArguments()["title"]; ok {
-			body["title"] = req.GetString("title", "")
+			s := req.GetString("title", "")
+			body.Title = &s
 		}
 		if v := req.GetStringSlice("topics", nil); v != nil {
-			body["topics"] = v
+			body.Topics = v
 		}
-		data, err := api.Put(fmt.Sprintf("/api/sources/%s", id), WithBody(body))
+		data, err := putTyped[SourceResponse](api, fmt.Sprintf("/api/sources/%s", id), WithBody(body))
 		if err != nil {
 			return errResult(err.Error()), nil
 		}
@@ -491,15 +511,14 @@ func sourceUpdate(api *APIClient) server.ToolHandlerFunc {
 
 func noteCreate(api *APIClient) server.ToolHandlerFunc {
 	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		body := map[string]any{
-			"notebook_id": req.GetString("notebook_id", ""),
-			"title":       req.GetString("title", ""),
-			"content":     req.GetString("content", ""),
+		nbID := req.GetString("notebook_id", "")
+		title := req.GetString("title", "")
+		body := NoteCreate{
+			NotebookID: &nbID,
+			Title:      &title,
+			Content:    req.GetString("content", ""),
 		}
-		if v := req.GetStringSlice("topics", nil); v != nil {
-			body["topics"] = v
-		}
-		data, err := api.Post("/api/notes", WithBody(body))
+		data, err := postTyped[NoteResponse](api, "/api/notes", WithBody(body))
 		if err != nil {
 			return errResult(err.Error()), nil
 		}
@@ -513,18 +532,17 @@ func noteUpdate(api *APIClient) server.ToolHandlerFunc {
 		if id == "" {
 			return errResult("note_id is required"), nil
 		}
-		body := make(map[string]any)
+		body := NoteUpdate{}
 		args := req.GetArguments()
 		if _, ok := args["title"]; ok {
-			body["title"] = req.GetString("title", "")
+			s := req.GetString("title", "")
+			body.Title = &s
 		}
 		if _, ok := args["content"]; ok {
-			body["content"] = req.GetString("content", "")
+			s := req.GetString("content", "")
+			body.Content = &s
 		}
-		if v := req.GetStringSlice("topics", nil); v != nil {
-			body["topics"] = v
-		}
-		data, err := api.Put(fmt.Sprintf("/api/notes/%s", id), WithBody(body))
+		data, err := putTyped[NoteResponse](api, fmt.Sprintf("/api/notes/%s", id), WithBody(body))
 		if err != nil {
 			return errResult(err.Error()), nil
 		}
@@ -534,40 +552,45 @@ func noteUpdate(api *APIClient) server.ToolHandlerFunc {
 
 func searchHandler(api *APIClient) server.ToolHandlerFunc {
 	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		body := map[string]any{
-			"query": req.GetString("query", ""),
-			"type":  req.GetString("type", ""),
-			"limit": clamp(req.GetInt("limit", 10), 1, 50),
+		searchType := req.GetString("type", "vector")
+		if searchType == "" {
+			searchType = "vector"
 		}
-		if body["type"] == "" {
-			body["type"] = "vector"
+		body := SearchRequest{
+			Query: req.GetString("query", ""),
+			Type:  searchType,
+			Limit: clamp(req.GetInt("limit", 10), 1, 50),
 		}
 		if _, ok := req.GetArguments()["notebook_id"]; ok {
-			body["notebook_id"] = req.GetString("notebook_id", "")
+			s := req.GetString("notebook_id", "")
+			body.NotebookID = &s
 		}
-		data, err := api.Post("/api/search", WithBody(body))
+		data, err := postTyped[SearchResponse](api, "/api/search", WithBody(body))
 		if err != nil {
 			return errResult(err.Error()), nil
 		}
+		data.Results = cleanSearchResults(data.Results)
 		return wrapResult("results", data), nil
 	}
 }
 
 func askHandler(api *APIClient, endpoint string) server.ToolHandlerFunc {
 	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		body := map[string]any{
-			"question":           req.GetString("question", ""),
-			"strategy_model":     req.GetString("strategy_model", ""),
-			"answer_model":       req.GetString("answer_model", ""),
-			"final_answer_model": req.GetString("final_answer_model", ""),
+		body := AskRequest{
+			Question:         req.GetString("question", ""),
+			StrategyModel:    req.GetString("strategy_model", ""),
+			AnswerModel:      req.GetString("answer_model", ""),
+			FinalAnswerModel: req.GetString("final_answer_model", ""),
 		}
 		if _, ok := req.GetArguments()["notebook_id"]; ok {
-			body["notebook_id"] = req.GetString("notebook_id", "")
+			s := req.GetString("notebook_id", "")
+			body.NotebookID = &s
 		}
-		data, err := api.Post(endpoint, WithBody(body))
+		data, err := postTyped[AskResponse](api, endpoint, WithBody(body))
 		if err != nil {
 			return errResult(err.Error()), nil
 		}
+		data.Answer = cleanMessageContent(data.Answer)
 		return wrapResult("result", data), nil
 	}
 }
@@ -575,12 +598,14 @@ func askHandler(api *APIClient, endpoint string) server.ToolHandlerFunc {
 func modelList(api *APIClient) server.ToolHandlerFunc {
 	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		limit := clamp(req.GetInt("limit", 50), 1, maxLimit)
-		data, err := api.Get("/api/models")
+		list, err := getList[ModelResponse](api, "/api/models")
 		if err != nil {
 			return errResult(err.Error()), nil
 		}
-		data, _ = truncateList(data, limit).(map[string]any)
-		return wrapListResult("models", data, listLen(data)), nil
+		if len(list) > limit {
+			list = list[:limit]
+		}
+		return wrapListResult("models", list, len(list)), nil
 	}
 }
 
@@ -591,12 +616,14 @@ func chatSessionList(api *APIClient) server.ToolHandlerFunc {
 		if _, ok := req.GetArguments()["notebook_id"]; ok {
 			params["notebook_id"] = req.GetString("notebook_id", "")
 		}
-		data, err := api.Get("/api/chat/sessions", WithParams(params))
+		list, err := getList[ChatSessionResponse](api, "/api/chat/sessions", WithParams(params))
 		if err != nil {
 			return errResult(err.Error()), nil
 		}
-		data, _ = truncateList(data, limit).(map[string]any)
-		return wrapListResult("sessions", data, listLen(data)), nil
+		if len(list) > limit {
+			list = list[:limit]
+		}
+		return wrapListResult("sessions", list, len(list)), nil
 	}
 }
 
@@ -606,11 +633,12 @@ func chatSessionUpdate(api *APIClient) server.ToolHandlerFunc {
 		if id == "" {
 			return errResult("session_id is required"), nil
 		}
-		body := make(map[string]any)
+		body := UpdateSessionRequest{}
 		if _, ok := req.GetArguments()["title"]; ok {
-			body["title"] = req.GetString("title", "")
+			s := req.GetString("title", "")
+			body.Title = &s
 		}
-		data, err := api.Put(fmt.Sprintf("/api/chat/sessions/%s", id), WithBody(body))
+		data, err := putTyped[ChatSessionResponse](api, fmt.Sprintf("/api/chat/sessions/%s", id), WithBody(body))
 		if err != nil {
 			return errResult(err.Error()), nil
 		}
@@ -620,30 +648,32 @@ func chatSessionUpdate(api *APIClient) server.ToolHandlerFunc {
 
 func chatExecute(api *APIClient) server.ToolHandlerFunc {
 	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		body := map[string]any{
-			"session_id": req.GetString("session_id", ""),
-			"message":    req.GetString("message", ""),
+		body := ExecuteChatRequest{
+			SessionID: req.GetString("session_id", ""),
+			Message:   req.GetString("message", ""),
 		}
 		if v := mcp.ParseStringMap(req, "context", nil); v != nil {
-			body["context"] = v
+			body.Context = v
 		}
-		data, err := api.Post("/api/chat/execute", WithBody(body))
+		data, err := postTyped[ExecuteChatResponse](api, "/api/chat/execute", WithBody(body))
 		if err != nil {
 			return errResult(err.Error()), nil
 		}
+		data.Messages = cleanMessages(data.Messages)
+
 		return wrapResult("response", data), nil
 	}
 }
 
 func chatContext(api *APIClient) server.ToolHandlerFunc {
 	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		body := map[string]any{
-			"notebook_id": req.GetString("notebook_id", ""),
+		body := BuildContextRequest{
+			NotebookID: req.GetString("notebook_id", ""),
 		}
 		if v := mcp.ParseStringMap(req, "context_config", nil); v != nil {
-			body["context_config"] = v
+			body.ContextConfig = v
 		}
-		data, err := api.Post("/api/chat/context", WithBody(body))
+		data, err := postTyped[BuildContextResponse](api, "/api/chat/context", WithBody(body))
 		if err != nil {
 			return errResult(err.Error()), nil
 		}
